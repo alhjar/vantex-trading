@@ -1,14 +1,19 @@
 import os
 import time
+from datetime import datetime, timezone
 import requests
 from supabase import create_client
 
-SUPABASE_URL = os.environ["SUPABASE_URL"]
-SUPABASE_SERVICE_KEY = os.environ["SUPABASE_SERVICE_KEY"]
+SUPABASE_URL = os.environ["SUPABASE_URL"].strip().rstrip("/")
+SUPABASE_SERVICE_KEY = os.environ["SUPABASE_SERVICE_KEY"].strip()
 INTERVAL_SECONDS = int(os.environ.get("CHECK_INTERVAL", "900"))
 RUN_ONCE = os.environ.get("RUN_ONCE", "false").lower() == "true"
 
 supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def get_btc_price() -> float:
@@ -42,8 +47,9 @@ def run_once():
         return
 
     price = get_btc_price()
-    balance = float(state["demo_balance"])
-    risk_pct = float(state["risk_percent"]) / 100.0
+    balance = float(state.get("demo_balance") or 100.0)
+    risk_pct = float(state.get("risk_percent") or 1.0) / 100.0
+    total_pnl = float(state.get("total_pnl") or 0.0)
     open_trade = get_open_trade()
 
     if not open_trade:
@@ -74,19 +80,20 @@ def run_once():
     if price <= sl or price >= tp:
         pnl = (price - entry) * qty
         new_balance = round(balance + pnl, 4)
-        new_total_pnl = round(float(state["total_pnl"]) + pnl, 4)
+        new_total_pnl = round(total_pnl + pnl, 4)
+        now_iso = utc_now_iso()
 
         supabase.table("demo_trades").update({
             "exit_price": price,
             "pnl": round(pnl, 4),
             "status": "CLOSED",
-            "closed_at": "now()",
+            "closed_at": now_iso,
         }).eq("id", open_trade["id"]).execute()
 
         supabase.table("bot_state").update({
             "demo_balance": new_balance,
             "total_pnl": new_total_pnl,
-            "updated_at": "now()",
+            "updated_at": now_iso,
         }).eq("id", state["id"]).execute()
         print(f"Closed trade @ {price}, PnL: {pnl:.4f}")
     else:
